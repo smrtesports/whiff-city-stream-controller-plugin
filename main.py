@@ -26,6 +26,8 @@ from .actions.scoreboard import (
     ClearScores,
     SwapSides,
     RoundDisplay,
+    SubmitScore,
+    RotateSet,
 )
 
 from .actions.twitch import (
@@ -34,7 +36,7 @@ from .actions.twitch import (
 
 
 class WhiffCityPlugin(PluginBase):
-    VERSION = "0.1.0"
+    VERSION = "0.2.0"
 
     DEFAULT_API_URL = (
         "http://127.0.0.1:4567"
@@ -92,6 +94,16 @@ class WhiffCityPlugin(PluginBase):
                 "Round Display",
             ),
             (
+                SubmitScore,
+                "SubmitScore",
+                "Submit Score",
+            ),
+            (
+                RotateSet,
+                "RotateSet",
+                "Rotate Set",
+            ),
+            (
                 SetTwitchCategory,
                 "SetTwitchCategory",
                 "Set Twitch Category",
@@ -101,8 +113,11 @@ class WhiffCityPlugin(PluginBase):
         for action_class, suffix, name in actions:
             holder = ActionHolder(
                 plugin_base=self,
+
                 action_base=action_class,
+
                 action_id_suffix=suffix,
+
                 action_name=name,
 
                 action_support={
@@ -121,11 +136,14 @@ class WhiffCityPlugin(PluginBase):
 
         self.register(
             plugin_name="Whiff City",
+
             github_repo=(
                 "https://github.com/catielanier/"
                 "whiff-city-stream-controller-plugin"
             ),
+
             plugin_version=self.VERSION,
+
             app_version="1.5.0-beta.14",
         )
 
@@ -157,6 +175,7 @@ class WhiffCityPlugin(PluginBase):
         group.add(
             Adw.ActionRow(
                 title="Configuration changes",
+
                 subtitle=(
                     "Restart StreamController "
                     "after changing the API URL."

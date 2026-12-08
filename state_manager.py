@@ -12,7 +12,9 @@ logger = logging.getLogger(__name__)
 
 
 class StateManager:
-    REFRESH_INTERVAL = 15
+    REFRESH_INTERVAL = 5
+    RECOVERY_INTERVAL = 2
+    MAX_OPERATIONS = 64
 
     def __init__(self, api):
         self.api = api
@@ -23,12 +25,16 @@ class StateManager:
         self._connected = False
         self._error = None
         self._revision = 0
+
         self._busy = False
         self._refresh_pending = False
 
         self._last_refresh = 0.0
 
-        self._operations = Queue(maxsize=64)
+        self._operations = Queue(
+            maxsize=self.MAX_OPERATIONS
+        )
+
         self._twitch_operations = Queue()
 
         self._tournament_thread = threading.Thread(
@@ -50,13 +56,36 @@ class StateManager:
         with self._lock:
             return {
                 "connected": self._connected,
+
                 "scoreboard": copy.deepcopy(
                     self._scoreboard
                 ),
+
                 "error": self._error,
                 "revision": self._revision,
                 "busy": self._busy,
             }
+
+    @staticmethod
+    def match_identity(scoreboard):
+        if not scoreboard:
+            return None
+
+        match = scoreboard.get("match") or {}
+
+        return (
+            scoreboard.get("scoreboard_id"),
+            scoreboard.get("tournament_url"),
+            scoreboard.get("stream_name"),
+            bool(match.get("managed")),
+            match.get("id") or None,
+        )
+
+    def current_identity(self):
+        with self._lock:
+            return self.match_identity(
+                self._scoreboard
+            )
 
     def _update(self, scoreboard):
         players = scoreboard.get("players")
@@ -87,69 +116,183 @@ class StateManager:
 
             self._connected = True
             self._error = None
-            self._last_refresh = time.monotonic()
+
+            self._last_refresh = (
+                time.monotonic()
+            )
 
             if changed:
                 self._revision += 1
 
     def _disconnect(self, error):
         with self._lock:
+            changed = (
+                self._connected
+                or self._error != str(error)
+            )
+
             self._connected = False
             self._error = str(error)
-            self._revision += 1
+
+            if changed:
+                self._revision += 1
 
     def refresh(self, force=False):
         with self._lock:
             if self._refresh_pending:
                 return
 
+            interval = (
+                self.REFRESH_INTERVAL
+                if self._connected
+                else self.RECOVERY_INTERVAL
+            )
+
             elapsed = (
                 time.monotonic()
                 - self._last_refresh
             )
 
-            if (
-                not force
-                and elapsed < self.REFRESH_INTERVAL
-            ):
+            if not force and elapsed < interval:
                 return
 
             self._refresh_pending = True
-            self._last_refresh = time.monotonic()
+
+            self._last_refresh = (
+                time.monotonic()
+            )
 
         try:
             self._operations.put_nowait(
-                ("refresh", None, None)
+                {
+                    "kind": "refresh",
+                }
             )
 
         except Full:
             with self._lock:
                 self._refresh_pending = False
 
-    def execute(self, operation, on_error=None):
+    def execute(
+        self,
+        operation,
+        on_error=None,
+        require_ready=True,
+        require_managed=False,
+        expected_identity=None,
+    ):
+        error = None
+
         with self._lock:
-            if not self._connected:
-                if on_error:
-                    on_error(
-                        APIError("Scoreboard unavailable")
-                    )
+            scoreboard = self._scoreboard
 
-                return False
-
-        try:
-            self._operations.put_nowait(
-                ("mutation", operation, on_error)
-            )
-
-            return True
-
-        except Full:
-            if on_error:
-                on_error(
-                    APIError("Tournament queue is busy")
+            if not self._connected or not scoreboard:
+                error = APIError(
+                    "Scoreboard unavailable",
+                    code="scoreboard_unavailable",
                 )
 
-            return False
+            else:
+                identity = self.match_identity(
+                    scoreboard
+                )
+
+                if (
+                    expected_identity is not None
+                    and identity != expected_identity
+                ):
+                    error = APIError(
+                        "The active match has changed",
+                        code="active_match_changed",
+                    )
+
+                else:
+                    error = self._validate_operation(
+                        scoreboard,
+                        require_ready,
+                        require_managed,
+                    )
+
+            if error is None:
+                item = {
+                    "kind": "mutation",
+                    "operation": operation,
+                    "on_error": on_error,
+
+                    "identity": identity,
+
+                    "require_ready":
+                        require_ready,
+
+                    "require_managed":
+                        require_managed,
+                }
+
+                try:
+                    self._operations.put_nowait(
+                        item
+                    )
+
+                    return True
+
+                except Full:
+                    error = APIError(
+                        "Tournament queue is busy",
+                        code="operation_queue_full",
+                    )
+
+        self._notify_error(
+            on_error,
+            error,
+        )
+
+        return False
+
+    def _validate_operation(
+        self,
+        scoreboard,
+        require_ready,
+        require_managed,
+    ):
+        match = scoreboard.get("match") or {}
+
+        submission = (
+            scoreboard.get("submission") or {}
+        )
+
+        if submission.get("pending"):
+            return APIError(
+                "A result is awaiting confirmation",
+                code="submission_pending",
+            )
+
+        if require_managed and not match.get(
+            "managed"
+        ):
+            return APIError(
+                "Automatic tournament management is disabled",
+                code="queue_manager_unavailable",
+            )
+
+        if require_ready and not match.get(
+            "ready",
+            True,
+        ):
+            return APIError(
+                "No playable match is loaded",
+                code="no_active_match",
+            )
+
+        if match.get("status") in (
+            "blocked",
+            "submitting",
+        ):
+            return APIError(
+                "Tournament controls are locked",
+                code="tournament_controls_locked",
+            )
+
+        return None
 
     def change_category(
         self,
@@ -166,7 +309,11 @@ class StateManager:
                 self._busy = value
                 self._revision += 1
 
-    def _notify_error(self, callback, error):
+    def _notify_error(
+        self,
+        callback,
+        error,
+    ):
         if callback is None:
             return
 
@@ -178,10 +325,41 @@ class StateManager:
                 "Whiff City error callback failed"
             )
 
+    def _validate_queued_operation(self, item):
+        with self._lock:
+            if not self._connected:
+                return APIError(
+                    "Scoreboard disconnected",
+                    code="scoreboard_unavailable",
+                )
+
+            scoreboard = self._scoreboard
+
+            identity = self.match_identity(
+                scoreboard
+            )
+
+            if identity != item["identity"]:
+                return APIError(
+                    "Operation cancelled because "
+                    "the active match changed",
+                    code="active_match_changed",
+                )
+
+            return self._validate_operation(
+                scoreboard,
+                item["require_ready"],
+                item["require_managed"],
+            )
+
     def _tournament_worker(self):
         while True:
-            kind, operation, on_error = (
-                self._operations.get()
+            item = self._operations.get()
+
+            kind = item["kind"]
+
+            on_error = item.get(
+                "on_error"
             )
 
             try:
@@ -190,20 +368,40 @@ class StateManager:
                         self.api.get_scoreboard()
                     )
 
-                else:
-                    with self._lock:
-                        connected = self._connected
+                    continue
 
-                    if not connected:
-                        raise APIError(
-                            "Scoreboard disconnected"
-                        )
-
-                    self._set_busy(True)
-
-                    self._update(
-                        operation()
+                validation_error = (
+                    self._validate_queued_operation(
+                        item
                     )
+                )
+
+                if validation_error:
+                    self._notify_error(
+                        on_error,
+                        validation_error,
+                    )
+
+                    continue
+
+                self._set_busy(True)
+
+                result = item["operation"]()
+
+                self._update(result)
+
+                if result.get(
+                    "advancement_pending"
+                ):
+                    logger.warning(
+                        "Result confirmed, but "
+                        "advancement remains pending: %s",
+                        result.get(
+                            "advancement_error"
+                        ),
+                    )
+
+                    self.refresh(force=True)
 
             except Exception as error:
                 logger.warning(
@@ -221,17 +419,7 @@ class StateManager:
                 if kind == "mutation":
                     self._discard_pending_mutations()
 
-                    # Reconcile after an ambiguous failure.
-                    # Never automatically retry a mutation.
-                    try:
-                        self._update(
-                            self.api.get_scoreboard()
-                        )
-
-                    except Exception as recovery_error:
-                        self._disconnect(
-                            recovery_error
-                        )
+                    self._recover_scoreboard()
 
             finally:
                 if kind == "refresh":
@@ -239,28 +427,40 @@ class StateManager:
                         self._refresh_pending = False
 
                 self._set_busy(False)
+
                 self._operations.task_done()
+
+    def _recover_scoreboard(self):
+        try:
+            self._update(
+                self.api.get_scoreboard()
+            )
+
+        except Exception as error:
+            self._disconnect(error)
 
     def _discard_pending_mutations(self):
         while True:
             try:
-                kind, _, on_error = (
+                item = (
                     self._operations.get_nowait()
                 )
 
             except Empty:
                 break
 
-            if kind == "refresh":
+            if item["kind"] == "refresh":
                 with self._lock:
                     self._refresh_pending = False
 
             else:
                 self._notify_error(
-                    on_error,
+                    item.get("on_error"),
+
                     APIError(
                         "Pending operation cancelled "
-                        "after scoreboard error"
+                        "after scoreboard error",
+                        code="operation_cancelled",
                     ),
                 )
 
@@ -272,8 +472,6 @@ class StateManager:
                 self._twitch_operations.get()
             )
 
-            # If several selections are queued, only
-            # send the most recent pending selection.
             while True:
                 try:
                     next_game, next_callback = (

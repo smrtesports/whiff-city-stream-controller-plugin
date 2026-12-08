@@ -32,7 +32,10 @@ class APIClient:
         path,
         payload=None,
     ):
-        url = f"{self.base_url}/{path.lstrip('/')}"
+        url = (
+            f"{self.base_url}/"
+            f"{path.lstrip('/')}"
+        )
 
         headers = {
             "Accept": "application/json",
@@ -42,7 +45,9 @@ class APIClient:
         body = None
 
         if payload is not None:
-            body = json.dumps(payload).encode("utf-8")
+            body = json.dumps(payload).encode(
+                "utf-8"
+            )
 
         request = Request(
             url=url,
@@ -57,14 +62,23 @@ class APIClient:
                 timeout=self.timeout,
             ) as response:
                 data = json.loads(
-                    response.read().decode("utf-8")
+                    response.read().decode(
+                        "utf-8"
+                    )
                 )
 
         except HTTPError as error:
             try:
                 data = json.loads(
-                    error.read().decode("utf-8")
+                    error.read().decode(
+                        "utf-8"
+                    )
                 )
+
+                if not isinstance(data, dict):
+                    raise ValueError(
+                        "Invalid error response"
+                    )
 
                 message = data.get(
                     "message",
@@ -73,7 +87,10 @@ class APIClient:
 
                 code = data.get("code")
 
-            except (ValueError, UnicodeError):
+            except (
+                ValueError,
+                UnicodeError,
+            ):
                 message = str(error)
                 code = None
 
@@ -83,13 +100,20 @@ class APIClient:
                 code=code,
             ) from error
 
-        except (URLError, TimeoutError, OSError) as error:
+        except (
+            URLError,
+            TimeoutError,
+            OSError,
+        ) as error:
             raise APIError(
                 "Unable to connect to Whiff City API",
                 code="connection_failed",
             ) from error
 
-        except (ValueError, UnicodeError) as error:
+        except (
+            ValueError,
+            UnicodeError,
+        ) as error:
             raise APIError(
                 "Invalid API response",
                 code="invalid_response",
@@ -103,7 +127,10 @@ class APIClient:
 
         if data.get("status") != "success":
             raise APIError(
-                data.get("message", "API request failed"),
+                data.get(
+                    "message",
+                    "API request failed",
+                ),
                 code=data.get("code"),
             )
 
@@ -156,7 +183,10 @@ class APIClient:
             {},
         )
 
-    def change_twitch_category(self, game_name):
+    def change_twitch_category(
+        self,
+        game_name,
+    ):
         return self.request(
             "PUT",
             "/twitch/category",
@@ -165,16 +195,38 @@ class APIClient:
             },
         )
 
-    def submit_score(self):
+    def submit_score(self, set_id):
+        if not isinstance(set_id, str) or not set_id:
+            raise APIError(
+                "A Start.gg set ID is required",
+                code="invalid_set_id",
+            )
+
         return self.request(
             "POST",
             "/queue/submit",
-            {},
+            {
+                "set_id": set_id,
+            },
         )
 
     def rotate_set(self):
         return self.request(
             "POST",
             "/queue/rotate",
+            {},
+        )
+
+    def refresh_queue(self):
+        return self.request(
+            "POST",
+            "/queue/refresh",
+            {},
+        )
+
+    def reconcile_submission(self):
+        return self.request(
+            "POST",
+            "/queue/reconcile",
             {},
         )

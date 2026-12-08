@@ -1,6 +1,6 @@
 {
   "name": "Whiff City",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "app-version": "1.5.0-beta.14",
   "minimum-app-version": "1.5.0",
   "id": "com_smrtesports_WhiffCity",
@@ -11,5 +11,9 @@
   "short-descriptions": {
     "en_US": "Whiff City tournament controls"
   },
-  "tags": ["Gaming", "Streaming", "Utilities"]
+  "tags": [
+    "Gaming",
+    "Streaming",
+    "Utilities"
+  ]
 }
