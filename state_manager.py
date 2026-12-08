@@ -5,7 +5,10 @@ import time
 
 from queue import Queue, Empty, Full
 
-from .api_client import APIError
+from .api_client import (
+    APIError,
+    match_context,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -28,7 +31,6 @@ class StateManager:
 
         self._busy = False
         self._refresh_pending = False
-
         self._last_refresh = 0.0
 
         self._operations = Queue(
@@ -56,11 +58,9 @@ class StateManager:
         with self._lock:
             return {
                 "connected": self._connected,
-
                 "scoreboard": copy.deepcopy(
                     self._scoreboard
                 ),
-
                 "error": self._error,
                 "revision": self._revision,
                 "busy": self._busy,
@@ -79,6 +79,7 @@ class StateManager:
             scoreboard.get("stream_name"),
             bool(match.get("managed")),
             match.get("id") or None,
+            match.get("context_token"),
         )
 
     def current_identity(self):
@@ -116,10 +117,7 @@ class StateManager:
 
             self._connected = True
             self._error = None
-
-            self._last_refresh = (
-                time.monotonic()
-            )
+            self._last_refresh = time.monotonic()
 
             if changed:
                 self._revision += 1
@@ -157,20 +155,16 @@ class StateManager:
                 return
 
             self._refresh_pending = True
+            self._last_refresh = time.monotonic()
 
-            self._last_refresh = (
-                time.monotonic()
-            )
+            try:
+                self._operations.put_nowait(
+                    {
+                        "kind": "refresh",
+                    }
+                )
 
-        try:
-            self._operations.put_nowait(
-                {
-                    "kind": "refresh",
-                }
-            )
-
-        except Full:
-            with self._lock:
+            except Full:
                 self._refresh_pending = False
 
     def execute(
@@ -218,14 +212,14 @@ class StateManager:
                     "kind": "mutation",
                     "operation": operation,
                     "on_error": on_error,
-
                     "identity": identity,
 
-                    "require_ready":
-                        require_ready,
+                    "context_token": (
+                        scoreboard.get("match") or {}
+                    ).get("context_token"),
 
-                    "require_managed":
-                        require_managed,
+                    "require_ready": require_ready,
+                    "require_managed": require_managed,
                 }
 
                 try:
@@ -266,9 +260,7 @@ class StateManager:
                 code="submission_pending",
             )
 
-        if require_managed and not match.get(
-            "managed"
-        ):
+        if require_managed and not match.get("managed"):
             return APIError(
                 "Automatic tournament management is disabled",
                 code="queue_manager_unavailable",
@@ -357,10 +349,7 @@ class StateManager:
             item = self._operations.get()
 
             kind = item["kind"]
-
-            on_error = item.get(
-                "on_error"
-            )
+            on_error = item.get("on_error")
 
             try:
                 if kind == "refresh":
@@ -386,19 +375,18 @@ class StateManager:
 
                 self._set_busy(True)
 
-                result = item["operation"]()
+                with match_context(
+                    item["context_token"]
+                ):
+                    result = item["operation"]()
 
                 self._update(result)
 
-                if result.get(
-                    "advancement_pending"
-                ):
+                if result.get("advancement_pending"):
                     logger.warning(
                         "Result confirmed, but "
                         "advancement remains pending: %s",
-                        result.get(
-                            "advancement_error"
-                        ),
+                        result.get("advancement_error"),
                     )
 
                     self.refresh(force=True)
@@ -418,7 +406,6 @@ class StateManager:
 
                 if kind == "mutation":
                     self._discard_pending_mutations()
-
                     self._recover_scoreboard()
 
             finally:
@@ -427,7 +414,6 @@ class StateManager:
                         self._refresh_pending = False
 
                 self._set_busy(False)
-
                 self._operations.task_done()
 
     def _recover_scoreboard(self):
@@ -442,9 +428,7 @@ class StateManager:
     def _discard_pending_mutations(self):
         while True:
             try:
-                item = (
-                    self._operations.get_nowait()
-                )
+                item = self._operations.get_nowait()
 
             except Empty:
                 break

@@ -1,7 +1,27 @@
 import json
+import re
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+
+
+_match_context = ContextVar(
+    "whiff_city_match_context",
+    default=None,
+)
+
+
+@contextmanager
+def match_context(value):
+    previous = _match_context.set(value)
+
+    try:
+        yield
+
+    finally:
+        _match_context.reset(previous)
 
 
 class APIError(Exception):
@@ -136,6 +156,35 @@ class APIClient:
 
         return data
 
+    def _protected_request(
+        self,
+        path,
+        payload=None,
+    ):
+        token = _match_context.get()
+
+        if (
+            not isinstance(token, str)
+            or re.fullmatch(
+                r"[a-f0-9]{64}",
+                token,
+            ) is None
+        ):
+            raise APIError(
+                "A valid match context is required",
+                code="invalid_match_context",
+            )
+
+        body = dict(payload or {})
+
+        body["context_token"] = token
+
+        return self.request(
+            "POST",
+            path,
+            body,
+        )
+
     def get_scoreboard(self):
         return self.request(
             "GET",
@@ -149,38 +198,28 @@ class APIClient:
         )
 
     def increment(self, side):
-        return self.request(
-            "POST",
-            f"/scoreboard/{side}/increment",
-            {},
+        return self._protected_request(
+            f"/scoreboard/{side}/increment"
         )
 
     def decrement(self, side):
-        return self.request(
-            "POST",
-            f"/scoreboard/{side}/decrement",
-            {},
+        return self._protected_request(
+            f"/scoreboard/{side}/decrement"
         )
 
     def toggle_losers(self, side):
-        return self.request(
-            "POST",
-            f"/scoreboard/{side}/losers/toggle",
-            {},
+        return self._protected_request(
+            f"/scoreboard/{side}/losers/toggle"
         )
 
     def clear_scores(self):
-        return self.request(
-            "POST",
-            "/scoreboard/clear",
-            {},
+        return self._protected_request(
+            "/scoreboard/clear"
         )
 
     def swap_sides(self):
-        return self.request(
-            "POST",
-            "/scoreboard/swap",
-            {},
+        return self._protected_request(
+            "/scoreboard/swap"
         )
 
     def change_twitch_category(
@@ -202,8 +241,7 @@ class APIClient:
                 code="invalid_set_id",
             )
 
-        return self.request(
-            "POST",
+        return self._protected_request(
             "/queue/submit",
             {
                 "set_id": set_id,
@@ -211,10 +249,8 @@ class APIClient:
         )
 
     def rotate_set(self):
-        return self.request(
-            "POST",
-            "/queue/rotate",
-            {},
+        return self._protected_request(
+            "/queue/rotate"
         )
 
     def refresh_queue(self):
