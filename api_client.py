@@ -1,0 +1,180 @@
+import json
+
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+
+class APIError(Exception):
+    def __init__(
+        self,
+        message,
+        status=None,
+        code=None,
+    ):
+        super().__init__(message)
+
+        self.status = status
+        self.code = code
+
+
+class APIClient:
+    def __init__(
+        self,
+        base_url="http://127.0.0.1:4567",
+        timeout=30,
+    ):
+        self.base_url = base_url.rstrip("/")
+        self.timeout = timeout
+
+    def request(
+        self,
+        method,
+        path,
+        payload=None,
+    ):
+        url = f"{self.base_url}/{path.lstrip('/')}"
+
+        headers = {
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+        }
+
+        body = None
+
+        if payload is not None:
+            body = json.dumps(payload).encode("utf-8")
+
+        request = Request(
+            url=url,
+            data=body,
+            headers=headers,
+            method=method,
+        )
+
+        try:
+            with urlopen(
+                request,
+                timeout=self.timeout,
+            ) as response:
+                data = json.loads(
+                    response.read().decode("utf-8")
+                )
+
+        except HTTPError as error:
+            try:
+                data = json.loads(
+                    error.read().decode("utf-8")
+                )
+
+                message = data.get(
+                    "message",
+                    str(error),
+                )
+
+                code = data.get("code")
+
+            except (ValueError, UnicodeError):
+                message = str(error)
+                code = None
+
+            raise APIError(
+                message,
+                status=error.code,
+                code=code,
+            ) from error
+
+        except (URLError, TimeoutError, OSError) as error:
+            raise APIError(
+                "Unable to connect to Whiff City API",
+                code="connection_failed",
+            ) from error
+
+        except (ValueError, UnicodeError) as error:
+            raise APIError(
+                "Invalid API response",
+                code="invalid_response",
+            ) from error
+
+        if not isinstance(data, dict):
+            raise APIError(
+                "Unexpected API response",
+                code="invalid_response",
+            )
+
+        if data.get("status") != "success":
+            raise APIError(
+                data.get("message", "API request failed"),
+                code=data.get("code"),
+            )
+
+        return data
+
+    def get_scoreboard(self):
+        return self.request(
+            "GET",
+            "/scoreboard",
+        )
+
+    def get_cached_scoreboard(self):
+        return self.request(
+            "GET",
+            "/scoreboard/cached",
+        )
+
+    def increment(self, side):
+        return self.request(
+            "POST",
+            f"/scoreboard/{side}/increment",
+            {},
+        )
+
+    def decrement(self, side):
+        return self.request(
+            "POST",
+            f"/scoreboard/{side}/decrement",
+            {},
+        )
+
+    def toggle_losers(self, side):
+        return self.request(
+            "POST",
+            f"/scoreboard/{side}/losers/toggle",
+            {},
+        )
+
+    def clear_scores(self):
+        return self.request(
+            "POST",
+            "/scoreboard/clear",
+            {},
+        )
+
+    def swap_sides(self):
+        return self.request(
+            "POST",
+            "/scoreboard/swap",
+            {},
+        )
+
+    def change_twitch_category(self, game_name):
+        return self.request(
+            "PUT",
+            "/twitch/category",
+            {
+                "game_name": game_name,
+            },
+        )
+
+    def submit_score(self):
+        return self.request(
+            "POST",
+            "/queue/submit",
+            {},
+        )
+
+    def rotate_set(self):
+        return self.request(
+            "POST",
+            "/queue/rotate",
+            {},
+        )

@@ -3,8 +3,8 @@
   "version": "0.1.0",
   "app-version": "1.5.0-beta.14",
   "minimum-app-version": "1.5.0",
-  "id": "com_smrt_WhiffCity",
-  "github": "https://github.com/catielanier/whiff-city-stream-deck-api",
+  "id": "com_smrtesports_WhiffCity",
+  "github": "https://github.com/catielanier/whiff-city-stream-controller-plugin",
   "descriptions": {
     "en_US": "Tournament scoreboard and broadcast controls for Whiff City and SMRT eSports."
   },
