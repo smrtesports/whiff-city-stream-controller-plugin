@@ -123,7 +123,7 @@ class WhiffCityPlugin(PluginBase):
             plugin_name="Whiff City",
             github_repo=(
                 "https://github.com/catielanier/"
-                "whiff-city-stream-deck-api"
+                "whiff-city-stream-controller-plugin"
             ),
             plugin_version=self.VERSION,
             app_version="1.5.0-beta.14",
