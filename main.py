@@ -14,7 +14,13 @@ from src.backend.DeckManagement.InputIdentifier import (
     Input,
 )
 
-from gi.repository import Adw
+import logging
+import threading
+import weakref
+
+from gi.repository import Adw, GLib
+
+logger = logging.getLogger(__name__)
 
 from .api_client import APIClient
 from .state_manager import StateManager
@@ -59,6 +65,9 @@ class WhiffCityPlugin(PluginBase):
         self.state_manager = StateManager(
             self.api
         )
+
+        self._dynamic_actions = weakref.WeakSet()
+        self._actions_lock = threading.RLock()
 
         self.has_plugin_settings = True
 
@@ -146,6 +155,43 @@ class WhiffCityPlugin(PluginBase):
 
             app_version="1.5.0-beta.14",
         )
+
+        # Poll independently of action lifecycle callbacks.
+        self.state_manager.refresh(force=True)
+
+        self._refresh_source = GLib.timeout_add(
+            1000,
+            self._refresh_actions,
+        )
+
+    def register_dynamic_action(self, action):
+        with self._actions_lock:
+            self._dynamic_actions.add(action)
+
+    def _refresh_actions(self):
+        try:
+            # Network requests remain on the existing worker.
+            self.state_manager.refresh()
+
+            with self._actions_lock:
+                actions = list(self._dynamic_actions)
+
+            for action in actions:
+                try:
+                    action.refresh_display()
+
+                except Exception:
+                    logger.exception(
+                        "Whiff City action refresh failed"
+                    )
+
+        except Exception:
+            logger.exception(
+                "Whiff City polling failed"
+            )
+
+        # Keep polling even after a failed connection.
+        return GLib.SOURCE_CONTINUE
 
     def get_settings_area(self):
         group = Adw.PreferencesGroup(

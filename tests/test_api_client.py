@@ -122,9 +122,6 @@ class APIClientTest(unittest.TestCase):
     def setUp(self):
         self.api = RecordingAPIClient()
 
-    def test_increment_includes_context
-        :
-        pass
 
     def test_increment_includes_context(self):
         with match_context(TOKEN_A):

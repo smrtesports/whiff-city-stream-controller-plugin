@@ -128,24 +128,56 @@ class WhiffCityAction(ActionBase):
 
 
 class DynamicAction(WhiffCityAction):
+    REDRAW_INTERVAL = 5
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+
+        self._last_render_at = 0.0
+        self._was_present = False
+
     def on_ready(self):
         self._last_revision = -1
+        self._last_render_at = 0.0
+        self._was_present = False
 
-        self.manager.refresh()
-
-        self.redraw()
+        self.plugin_base.register_dynamic_action(self)
 
     def on_tick(self):
-        self.manager.refresh()
+        # Register cached actions as well.
+        # Polling is handled centrally by the plugin.
+        self.plugin_base.register_dynamic_action(self)
 
-        self.redraw()
+    def refresh_display(self):
+        if not self.get_is_present():
+            self._was_present = False
+            return
 
-    def redraw(self):
+        if self.get_state() is None:
+            self._was_present = False
+            return
+
+        now = time.monotonic()
+
+        force = (
+            not self._was_present
+            or now - self._last_render_at
+                >= self.REDRAW_INTERVAL
+        )
+
+        self._was_present = True
+
+        self.redraw(force=force)
+
+    def redraw(self, force=False):
         snapshot = self.manager.snapshot()
 
         revision = snapshot["revision"]
 
-        if revision == self._last_revision:
+        if (
+            not force
+            and revision == self._last_revision
+        ):
             return
 
         if not snapshot["connected"]:
@@ -163,6 +195,7 @@ class DynamicAction(WhiffCityAction):
         self.set_image(image)
 
         self._last_revision = revision
+        self._last_render_at = time.monotonic()
 
     def render(self, scoreboard):
         raise NotImplementedError
