@@ -158,7 +158,6 @@ class PlayerDisplay(DynamicAction):
             "initializing",
             "waiting_entrants",
             "waiting_reset",
-            "empty",
             "advancing",
         ):
             return static_button(
@@ -301,7 +300,8 @@ class RoundDisplay(DynamicAction):
         if status == "empty":
             return static_button(
                 "Queue\nEmpty",
-                background=DARK,
+                symbol="!",
+                background=LOSERS_ACTIVE,
             )
 
         if status == "advancing":
@@ -377,8 +377,9 @@ class SubmitScore(HoldAction):
             )
 
         if not self.can_hold(scoreboard):
-            return unavailable_button(
-                "Submit Score\nLocked"
+            return static_button(
+                "Submit Score\nLocked",
+                background=ERROR_COLOR,
             )
 
         if self.is_holding():
